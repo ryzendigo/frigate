@@ -72,6 +72,7 @@ from frigate.ptz.autotrack import PtzAutoTrackerThread
 from frigate.ptz.onvif import OnvifController
 from frigate.record.cleanup import RecordingCleanup
 from frigate.record.export import migrate_exports
+from frigate.recap.scheduler import RecapScheduler
 from frigate.record.record import RecordProcess
 from frigate.review.review import ReviewProcess
 from frigate.stats.emitter import StatsEmitter
@@ -482,6 +483,11 @@ class FrigateApp:
         self.storage_maintainer = StorageMaintainer(self.config, self.stop_event)
         self.storage_maintainer.start()
 
+    def start_recap_scheduler(self) -> None:
+        if self.config.recap.enabled and self.config.recap.auto_generate:
+            self.recap_scheduler = RecapScheduler(self.config, self.stop_event)
+            self.recap_scheduler.start()
+
     def start_stats_emitter(self) -> None:
         self.stats_emitter = StatsEmitter(
             self.config,
@@ -627,6 +633,7 @@ class FrigateApp:
         self.start_event_processor()
         self.start_event_cleanup()
         self.start_record_cleanup()
+        self.start_recap_scheduler()
         self.start_watchdog()
 
         self.init_auth()

@@ -8,7 +8,6 @@ import logging
 import random
 import string
 import threading
-import time
 from datetime import datetime, timedelta
 
 from frigate.config import FrigateConfig
@@ -20,9 +19,10 @@ logger = logging.getLogger(__name__)
 class RecapScheduler(threading.Thread):
     """Triggers daily recap generation at the configured time."""
 
-    def __init__(self, config: FrigateConfig):
+    def __init__(self, config: FrigateConfig, stop_event=None):
         super().__init__(daemon=True, name="recap_scheduler")
         self.config = config
+        self.stop_event = stop_event or threading.Event()
         self._last_run_date = None
 
     def run(self):
@@ -36,21 +36,19 @@ class RecapScheduler(threading.Thread):
             "recap scheduler started, will run daily at %02d:%02d", hour, minute
         )
 
-        while True:
+        while not self.stop_event.is_set():
             now = datetime.now()
             today = now.date()
 
-            # check if it's time and we haven't already run today
-            if (
-                now.hour == hour
-                and now.minute == minute
-                and self._last_run_date != today
-            ):
+            # run once per day once the scheduled time has passed; comparing
+            # with >= means a slow loop or a restart later in the day cannot
+            # skip the exact minute
+            if (now.hour, now.minute) >= (hour, minute) and self._last_run_date != today:
                 self._last_run_date = today
                 self._generate_all()
 
-            # sleep until next minute
-            time.sleep(60)
+            # wait until next minute, wake early on shutdown
+            self.stop_event.wait(60)
 
     def _generate_all(self):
         recap_cfg = self.config.recap
