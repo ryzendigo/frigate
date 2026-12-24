@@ -5,12 +5,14 @@ to generate recaps for the previous day.
 """
 
 import logging
+import os
 import random
 import string
 import threading
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from frigate.config import FrigateConfig
+from frigate.const import CONFIG_DIR
 from frigate.recap.recap import RecapGenerator
 
 logger = logging.getLogger(__name__)
@@ -19,11 +21,35 @@ logger = logging.getLogger(__name__)
 class RecapScheduler(threading.Thread):
     """Triggers daily recap generation at the configured time."""
 
-    def __init__(self, config: FrigateConfig, stop_event=None):
+    def __init__(
+        self,
+        config: FrigateConfig,
+        stop_event=None,
+        state_path: str = f"{CONFIG_DIR}/.recap_last_run",
+    ):
         super().__init__(daemon=True, name="recap_scheduler")
         self.config = config
         self.stop_event = stop_event or threading.Event()
-        self._last_run_date = None
+        self.state_path = state_path
+        self._last_run_date = self._load_last_run()
+
+    def _load_last_run(self):
+        # remembered on disk so a restart after the scheduled time does not
+        # generate the same day's recaps again
+        try:
+            with open(self.state_path) as f:
+                return date.fromisoformat(f.read().strip())
+        except (OSError, ValueError):
+            return None
+
+    def _save_last_run(self, day) -> None:
+        try:
+            tmp = self.state_path + ".tmp"
+            with open(tmp, "w") as f:
+                f.write(day.isoformat())
+            os.replace(tmp, self.state_path)
+        except OSError as e:
+            logger.warning("recap: could not save last run date: %s", e)
 
     def run(self):
         recap_cfg = self.config.recap
@@ -45,6 +71,7 @@ class RecapScheduler(threading.Thread):
             # skip the exact minute
             if (now.hour, now.minute) >= (hour, minute) and self._last_run_date != today:
                 self._last_run_date = today
+                self._save_last_run(today)
                 self._generate_all()
 
             # wait until next minute, wake early on shutdown
